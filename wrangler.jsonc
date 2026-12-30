@@ -24,6 +24,7 @@
       "GITHUB_CLIENT_ID",
       "GITHUB_CLIENT_SECRET",
       "COOKIE_ENCRYPTION_KEY",
+      "USDA_API_KEY",
     ],
   },
 }
