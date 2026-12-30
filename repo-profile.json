@@ -6,6 +6,7 @@
   "ciCheckNames": ["build"],
   "criticalDependencies": [],
   "criticalPaths": [
+    "the sign-in checks in src/github-handler.ts and src/registration.ts, which decide who can use the server and, once the food log exists, who can read it",
     "code that sends a food search to an outside service, which must carry only the food's name, never the owner's log or goals"
   ],
   "acknowledgedDivergentPaths": [],
@@ -39,5 +40,8 @@
     ]
   },
   "lenses": [],
-  "fileSize": { "limit": 800, "allowed": [] }
+  "fileSize": {
+    "limit": 800,
+    "allowed": []
+  }
 }

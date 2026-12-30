@@ -2,9 +2,9 @@
   "name": "nutrition-mcp",
   "private": true,
   "version": "1.0.0",
-  "description": "An MCP server that logs what you eat and grades your day.",
+  "description": "A remote MCP server that lets Claude log what you eat and grade your day.",
   "scripts": {
-    "test": "vitest run --passWithNoTests",
+    "test": "tsc --noEmit && vitest run",
     "buildlog": "node scripts/buildlog-glue.js",
     "check:emdash": "node scripts/check-emdash.js",
     "check:budget": "node scripts/check-token-budget.js",
@@ -18,14 +18,26 @@
     "check:skills": "node scripts/check-skills.js",
     "lint": "eslint . --max-warnings=0",
     "format:check": "prettier --check .",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "deploy": "wrangler deploy"
   },
   "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.13.2",
+    "@cloudflare/workers-types": "^5.20261227.1",
     "@eslint/js": "^10.0.1",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "globals": "^17.15.1",
     "prettier": "^3.10.3",
-    "vitest": "^5.1.2"
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.79.0",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "^1.5.0",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "agents": "^0.38.1",
+    "zod": "^4.6.7"
   }
 }

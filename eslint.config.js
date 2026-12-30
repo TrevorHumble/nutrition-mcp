@@ -3,6 +3,7 @@
 const js = require('@eslint/js');
 const globals = require('globals');
 const prettier = require('eslint-config-prettier');
+const tseslint = require('typescript-eslint');
 
 module.exports = [
   {
@@ -45,6 +46,17 @@ module.exports = [
         afterAll: 'readonly',
         vi: 'readonly',
       },
+    },
+  },
+  // TypeScript lint for the Worker and its tests. tsc checks the types in `npm test`.
+  ...tseslint.configs.recommended.map((config) => ({ ...config, files: ['**/*.ts'] })),
+  {
+    files: ['**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
+      ],
     },
   },
   prettier,
