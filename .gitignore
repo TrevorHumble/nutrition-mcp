@@ -5,3 +5,8 @@ node_modules/
 .review_state/
 .run_state/
 CLAUDE.local.md
+# Wrangler: local secrets and build output. Never commit .dev.vars.
+.dev.vars
+.dev.vars.*
+.wrangler/
+

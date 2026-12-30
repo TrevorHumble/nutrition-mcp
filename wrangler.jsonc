@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "nutrition-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  // One address only: preview URLs would add a new address for every version.
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "fa917b4871504fa4a73bcb90197554ff" }],
+  // The daily cap on sign-in attempts (src/sign-in-budget.ts). SQLite storage is on the free plan.
+  "durable_objects": { "bindings": [{ "name": "SIGN_IN_BUDGET", "class_name": "SignInBudget" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SignInBudget"] }],
+  "vars": {
+    // The one GitHub account let in, by numeric id (design/9-remote-server-on-workers.md).
+    "ALLOWED_GITHUB_ID": "49409450",
+  },
+  // Set with `npx wrangler secret put <NAME>`. Never written in this file.
+  // MCP_RESOURCE is the server's /mcp address, kept out of this public repo so strangers cannot find the server.
+  "secrets": {
+    "required": [
+      "MCP_RESOURCE",
+      "GITHUB_CLIENT_ID",
+      "GITHUB_CLIENT_SECRET",
+      "COOKIE_ENCRYPTION_KEY",
+    ],
+  },
+}
