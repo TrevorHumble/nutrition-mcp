@@ -1,35 +1,121 @@
-# session-greeting: a SessionStart hook. Two jobs, both fast, local, and idempotent
-# (NO network calls -- a SessionStart hook is on the critical path of opening the
-# project, so it must always return in well under a second):
-#   1. SELF-ARMS the commit gate if it's dormant (a clone doesn't carry
-#      core.hooksPath; this `git config` is what makes "clone and it just works"
-#      true -- the gate arms the moment you open the project in Claude Code).
-#   2. GREETS with the honest current state, so the owner sees positive evidence
-#      they're protected -- and is told if their git identity still needs setting.
-# Identity auto-fill and the full verify live in setup.ps1 (run explicitly, where a
-# slow network is fine). Fail-safe: any error -> no action, no greeting.
+# session-greeting: a SessionStart hook. It adds a greeting the model reads before the first prompt,
+# plus warnings when something would override the seats in seats.json or keep reviewers from starting:
+#   - CLAUDE_CODE_EFFORT_LEVEL is set, or CLAUDE_CODE_SUBAGENT_MODEL_FORCE is 1;
+#   - CLAUDE_CODE_FORK_SUBAGENT is not 0 (fork mode is on by default, and while it is on the Agent
+#     tool may offer no run_in_background, so spawn-check refuses every reviewer);
+#   - a maxEffortLevel in settings is below a seat's effort.
+# It also turns the git hooks on (core.hooksPath, through tools/setup-hooks.ps1, since a fresh
+#     clone does not carry it) and adds a line saying whether commit-msg and pre-commit are armed;
+#     with no tools/setup-hooks.ps1 it skips that line.
+# The project root is CLAUDE_PROJECT_DIR, else the input's cwd. It never blocks. Unreadable input
+# prints nothing; a seats.json that is missing or odd drops only the checks that need it, and the
+# hello line always prints.
+$ErrorActionPreference = 'Stop'
+
+$EFFORTS = @('low', 'medium', 'high', 'xhigh', 'max')
+
+# The lowest maxEffortLevel any settings file sets, as an index into $EFFORTS, or -1 for none.
+function Get-LowestCap([string]$root) {
+  $configDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
+  $files = @((Join-Path $root '.claude/settings.json'), (Join-Path $root '.claude/settings.local.json'),
+    (Join-Path $configDir 'settings.json'))
+  $lowest = -1
+  foreach ($f in $files) {
+    try {
+      $cap = (Get-Content -LiteralPath $f -Raw | ConvertFrom-Json).maxEffortLevel
+      $i = if ($cap -is [string]) { $EFFORTS.IndexOf($cap.ToLowerInvariant()) } else { -1 }
+      if ($i -ge 0 -and ($lowest -lt 0 -or $i -lt $lowest)) { $lowest = $i }
+    } catch { }
+  }
+  return $lowest
+}
+
+# git's output, trimmed. Windows PowerShell 5.1 turns a native command's stderr into a terminating
+# error under 'Stop', even with 2>$null, so the preference is relaxed inside this function only.
+function Get-Git([string[]]$GitArgs) {
+  $ErrorActionPreference = 'Continue'
+  return "$(& git @GitArgs 2>$null)".Trim()
+}
+
 try {
-  $top = (& git rev-parse --show-toplevel 2>$null)
-  if (-not $top) { exit 0 }
+  . (Join-Path $PSScriptRoot 'hook-core.ps1')
+  $payload = (Read-Stdin) | ConvertFrom-Json
+  if ($null -eq $payload) { exit 0 }
+  $hello = Get-Note 'session-greeting' 'hello'
+  if (-not $hello) { exit 0 }
+  $lines = @($hello)
+  $root = Get-ProjectRoot $payload
 
-  # 1. Arm the commit gate if dormant (local git config, idempotent).
-  $hp = "$(& git -C $top config --get core.hooksPath)".Trim()
-  if ($hp -ne '.githooks' -and (Test-Path (Join-Path $top '.githooks/pre-commit'))) {
-    & git -C $top config core.hooksPath .githooks 2>$null
-    $hp = '.githooks'
-  }
-  $commitOn = ($hp -eq '.githooks') -and (Test-Path (Join-Path $top '.githooks/pre-commit'))
+  # Turn the git hooks on, then say which of the two are armed: the path is set and the file is there.
+  try {
+    $setup = if ($root) { Join-Path $root 'tools/setup-hooks.ps1' } else { $null }
+    if ($setup -and (Test-Path -LiteralPath $setup -PathType Leaf)) {
+      . $setup
+      # Write core.hooksPath only when the project dir is itself the repo root (an enclosing repo's
+      # config is never touched), the path is unset or already .githooks (a custom one is kept), and
+      # .githooks/commit-msg exists. Otherwise skip and say why.
+      $top = Get-Git @('-C', $root, 'rev-parse', '--show-toplevel')
+      $prefix = Get-Git @('-C', $root, 'rev-parse', '--show-prefix')
+      $path = ''
+      $why = ''
+      if (-not $top -or $prefix) {
+        $why = Get-Note 'session-greeting' 'githooks-elsewhere'
+      } else {
+        $path = Get-Git @('-C', $top, 'config', '--get', 'core.hooksPath')
+        if ($path -and $path -ne '.githooks') {
+          $why = Get-Note 'session-greeting' 'githooks-kept'
+        } elseif (-not (Test-Path -LiteralPath (Join-Path $top '.githooks/commit-msg') -PathType Leaf)) {
+          $why = Get-Note 'session-greeting' 'githooks-missing'
+        } elseif ($path -ne '.githooks') {
+          $null = Set-HooksPath -RepoRoot $top
+          $path = Get-Git @('-C', $top, 'config', '--get', 'core.hooksPath')
+        }
+      }
+      $state = @{}
+      foreach ($name in @('commit-msg', 'pre-commit')) {
+        $armed = $top -and $path -eq '.githooks' -and (Test-Path -LiteralPath (Join-Path $top ".githooks/$name") -PathType Leaf)
+        $state[$name] = if ($armed) { 'armed' } else { 'not armed' }
+      }
+      $note = Get-Note 'session-greeting' 'githooks'
+      if ($note) {
+        $text = Fill $note @{ commitMsg = $state['commit-msg']; preCommit = $state['pre-commit'] }
+        if ($why) { $text = "$text $why" }
+        $lines += $text
+      }
+    }
+  } catch { }
+  $seats = Read-Seats $root
 
-  # 2. Greet (honest state). Local identity check only -- no network.
-  $haveEmail = "$(& git -C $top config user.email)".Trim()
-  $idNote = if ($haveEmail) { '' } else { ' Set your git name/email (or run setup.ps1) before your first commit.' }
+  # Each check stands alone: one that throws on an odd seats.json drops only itself.
+  if ($env:CLAUDE_CODE_EFFORT_LEVEL) { $lines += Fill (Get-Note 'session-greeting' 'env') @{ name = 'CLAUDE_CODE_EFFORT_LEVEL' } }
+  if ($env:CLAUDE_CODE_SUBAGENT_MODEL_FORCE -eq '1') { $lines += Fill (Get-Note 'session-greeting' 'env') @{ name = 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1' } }
+  if ($env:CLAUDE_CODE_FORK_SUBAGENT -ne '0') { $lines += Get-Note 'session-greeting' 'fork' }
 
-  if ($commitOn) {
-    $msg = "Gates armed: commit gate active, goal gate + loop gate loaded. You're protected -- direct away.$idNote (Re-check anytime: tools/check-enforcement.ps1)"
-  } else {
-    $msg = "Goal gate + loop gate loaded, but the commit gate file is missing -- check .githooks/pre-commit, or run: powershell -ExecutionPolicy Bypass -File setup.ps1"
-  }
-  Write-Output (@{ systemMessage = $msg } | ConvertTo-Json -Compress)
+  try {
+    if ($seats -and $root) {
+      $cap = Get-LowestCap $root
+      if ($cap -ge 0) {
+        # The first seat, roles then hard awards, whose effort is above the cap.
+        $candidates = @($seats.roles.PSObject.Properties | ForEach-Object { @{ label = $_.Name; effort = $_.Value.effort } })
+        $hardAwards = Get-HardAwards $seats
+        if ($hardAwards) {
+          $candidates += @($hardAwards.PSObject.Properties | ForEach-Object { @{ label = "$($_.Name) hard"; effort = $_.Value.effort } })
+        }
+        $found = $null
+        foreach ($c in $candidates) {
+          if (-not $found -and $EFFORTS.IndexOf([string]$c.effort) -gt $cap) { $found = $c }
+        }
+        if ($found) {
+          $lines += Fill (Get-Note 'session-greeting' 'cap') @{ cap = $EFFORTS[$cap]; role = $found.label; effort = $found.effort }
+        }
+      }
+    }
+  } catch { }
+
+  $out = [ordered]@{ hookSpecificOutput = [ordered]@{
+      hookEventName = 'SessionStart'; additionalContext = (@($lines | Where-Object { $_ }) -join ' ') } }
+  Write-Output ($out | ConvertTo-Json -Compress -Depth 4)
+  exit 0
 } catch {
   exit 0
 }

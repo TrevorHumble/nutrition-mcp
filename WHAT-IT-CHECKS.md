@@ -1,31 +1,29 @@
-# What this gives you
+# What it checks
 
-Plain-language guide for the owner who can't read the code. This explains what a passing build actually proves — and the one thing it can't, where you're still the final eye.
+Each line: what a check catches, then what it misses. CI runs the `npm` scripts below except `check:evidence` and `check:served`. Children get the hook files but not their wiring, since `.claude/settings.json` does not sync.
 
----
-
-## What does a green checkmark actually prove?
-
-When the checks pass (the green checkmark on a build), these things have been confirmed for you, automatically, without anyone reading the code:
-
-- **Every change goes through adversarial review before it lands.** AI reviewers — whose job is to find fault, not approve — check the change against what it was supposed to do, and a gate (the "commit gate") blocks any commit that doesn't have a recorded passing review bound to exactly that code. So unreviewed code can't slip in. *(One honest limit, so you know what the green light does and doesn't promise: today the gate proves a passing review was recorded for the code, not yet that the review couldn't be shortcut. Closing that — having the reviewers produce the verdict in code rather than by hand — is tracked in the repo's issues.)*
-
-- **The core logic is verified against the right answers.** Your project's core logic is checked against the correct results worked out independently. Not "the code ran" — the actual values it produces are the values they should be.
-
-- **The tool proved its own tests can catch broken work.** This is the part that lets you trust the green light instead of just hoping. The tool deliberately breaks copies of the code and confirms its own tests notice and fail. A test that passes no matter what is worthless; this proves those tests have teeth. (In the code this is the "mutation/tamper gate." It covers the core logic; extending it to other checks is tracked per project.)
-
-- **Secrets, dependencies, and known-vulnerable code are scanned.** Three of GitHub's own free safety nets run on every change: one watches for passwords or keys accidentally left in the code (Secret Scanning), one watches for outside code your project relies on going out of date or becoming risky (Dependabot), and one scans for known security holes (CodeQL — this one runs on public repos; on a private repo the other two still run).
-
-- **The code is auto-checked for cleanliness.** Two tools (ruff and bandit) automatically flag sloppy or unsafe code patterns before a change is committed — so what's built starts clean and stays clean.
-
-These run on their own, the same way every time, on every build. You don't have to ask for them or stand over them.
-
----
-
-## What is NOT machine-checked — where YOU are the final eye
-
-A machine can prove the math is right. It cannot prove the result **looks** right, or that it's what you actually **meant**. That judgment is yours.
-
-So every build produces a preview of the result and saves it for you to look at (the "visual-confirmation" preview — for the example add-on included, that's a render of its output). The checks above guarantee the logic is correct; this preview is for the one question they can't answer — *is this what I wanted?* That's your call, as the director.
-
-Put simply: **green means the work is correct and built to standard. Whether it's the right work is still your eye.**
+- `npm test`: a failing test, including one that fails when a path from the old tree comes back or a kept tool cites a deleted file. Misses code no test covers.
+- `lint`: ESLint findings in JavaScript. Misses PowerShell and prose.
+- `format:check`: Prettier drift. Misses PowerShell.
+- `check:budget`: the shared markdown over 20,000 tokens, or a reviewer's reading over 6,000 (a not-counted file a reviewer reads, or `DESIGN.md`, `NORTH-STAR.md`, `README.md` or `owner-declines.md`, counts zero). Its guard fails a PR that loosens a cap or the counting (a new `notCounted` entry in `repo-profile.json`, or in `governance-manifest.json` in the parent only), unless that is its only change. Misses the owner's yes (honored, not enforced), script or CI-step edits, and pushes (no guard).
+- `check:banned`: banned phrases in the tree, vendored skills and buildlog; filler words in the tree and code, strings included. Skips the upstream files copied into `.claude/skills/impeccable/` (`SKILL.md`, `reference/`, `scripts/`), not our `NOTICE.md`. Misses phrases in code, other files and commit text.
+- `check:emdash`: an em dash on a line a PR adds (locally, uncommitted work too), except in those Impeccable files. Skips the committed range when a commit says `This reverts commit <sha>`, which an agent can type. Misses commit and PR text, plain pushes.
+- `check:seats`: a bad `seats.json`; a seat's agent, skill or a profile lens that names no file in `.claude/`; a model ID in shared markdown; on a PR, whether it qualifies for the configuration lane (only seat values, or only user-started skill files) and the path that keeps it out. Misses the owner's yes, as above.
+- `seat-drill` (in `npm test`): a test that reads the root `seats.json` other than through `tests/shipped-seats.js`, a script `main()` call that would fall back to it without `--seats`, or a test that fails once every shipped model moves to another family. Misses a read, call or pin written in another shape.
+- `check:design`: a design record over 150 words, missing its date and issue line, `Decided:`, `Why:` or `Gave up:`, out of date order, under a changed header, or a bad `design/` file; notes records over 100 words. Misses a new record in `DESIGN.md`, and whether one is true.
+- `check:docmap` (`--worktree` prints the mapped docs for the diff): a `docCurrencyPaths` or `docMapComplete` of the wrong shape (a doc path outside the repo included, and `docMapComplete` without a map), a mapped doc that does not exist, and with `docMapComplete` a tracked file the repo owns that no glob matches. Misses whether a list entry exists, and whether a doc is true, which `reviewing-docs` judges.
+- `check:size` (`--worktree` adds uncommitted and new files): a file the change grew past `fileSize.limit` in `repo-profile.json` (800 lines if unset), unless `fileSize.allowed` lists it and it is still under 1.2 times the size recorded there. Misses whether a file under the limit does one job, files the change did not grow, a direct push (CI runs it on pull requests and merge queues only), and the build log, lock file, vendored and upstream copies; in a child, shared files, which the parent judges.
+- `check:skills`: a skill name over 64 characters or with characters other than lowercase letters, digits and hyphens, a description over 1,024 characters, a body of 500 lines or more, or a counted skill over 800 tokens. Misses skill quality.
+- `check:evidence`: a PASS whose working-tree id differs, or whose cited lines do not exist. Misses the review's judgment.
+- `check:served` (step 12): a subagent served off its seat's model or effort.
+- `commit-msg`: a commit staging a non-`.md` file with no issue named (`(#N)`, closing keyword, `issue-N` branch). Misses whether the issue was reviewed. Prints a reminder on every commit, never blocking. Local; `--no-verify` skips it.
+- `pre-commit`: a child staging a shared path outside a sync branch. `--no-verify` skips it; CI does not back it.
+- `before-issue-create`: `gh issue create` lacking the `needs-issue-review` label or a body file, or carrying `owner-approved` or a body opening with `Owner-approved:`; an add of `owner-approved` unless the whole command is `gh issue edit <N> -R owner/name --add-label owner-approved`, the owner's last typed message is a yes, and the hand-off it answers ends `Approve?` with a `#<N> Title:` line, once per issue per yes, never from a subagent; a shell command naming a chat log by full path. Shows the owner the `Approved:` or `Not approved:` line itself, and reminds an accepted filing of `writing-issues`, "Filing for later", never blocking. Misses an unlisted doubt beside cowabunga, a label, chat log or filing outside the command shapes above, tools other than Bash and PowerShell, and a body set by `gh issue edit`.
+- `spawn-check`: an `Agent` call with no role tag (`web-fetch` passes, trusting its name, unless a repo agent takes it), a model or effort off its seat, a reviewer in the background, an award role naming no issue (`#0` counts, never read), or untagged while an issue it names carries `hard` or its labels go unread in 5 seconds; where `before-issue-create.ps1` is wired, an `issue-reviewer` spawn naming no single issue (`#N` or `owner/name#N`), one without `owner-approved`, or whose lookup fails in 5 seconds. Misses `claude -p` and remote sessions; allows if `seats.json` is unreadable. The tag and the `#N` are the agent's word, so a review tagged `docs-reviewer` or `steady-reviewer`, which have no award, runs on its own seat on a hard run whatever skills it loads, and a security review tagged `[code-reviewer hard]` runs on Fable. No hook sees the `hard` label removed, so dropping it drops the award at the next spawn. Where gh cannot read labels at all (not signed in, an origin off GitHub), every untagged award spawn naming an issue is denied, and naming `#0` instead slips past unseen.
+- `edit-gate`: until the owner types `/build`, `/buildlog`, `/rca`, `/realign`, `/resume` or `/slop` in the session, an Edit, Write or NotebookEdit outside scratch, memory and plans, and a Bash or PowerShell command not on its read-only list. Sees only those five tools, so an MCP tool that runs code is unchecked. Misses a listed command that writes in a way the list did not foresee.
+- `unlock-edits`: writes the session's unlock marker when one of those six commands is typed. The model's own Skill call never fires it.
+- `session-greeting`: sets `core.hooksPath` and says if both git hooks are armed; warns on an effort override, a low `maxEffortLevel`, or `CLAUDE_CODE_FORK_SUBAGENT` not `0` (fork mode). Cannot see whether the Agent tool then offers `run_in_background`.
+- `goal-check`, `after-edit`, `before-reply`, `reviewer-done`: add a note, never block. Nothing checks they were acted on. `after-edit` misses shell writes.
+- `start-run`: refuses `-Issue` on a pull request, an issue with `unverified-issue` or an `outsideLabels` label, or unreadable labels. Misses a label never set or taken off, a non-ASCII label under Windows PowerShell 5.1, outside text read any other way, and a `## From outside` heading left off (the agent's word).
+- `issue-guard.yml`: labels `unverified-issue` on an issue opened without `needs-issue-review`; never blocks. Applies where `.github/workflows/issue-guard.yml` exists, since `.github/**` is not shared.
+- Dependabot auto-merge: merges a Dependabot PR on green `build`. Misses unsafe bumps, and maybe workflow file bumps.
