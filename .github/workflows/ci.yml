@@ -2,119 +2,72 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+  merge_group:
 
-# The example-specific steps below are guarded with
-#   if: ${{ hashFiles('addons/*.py') != '' }}
-# so that when you DELETE the bundled example (addons/ + tests/ + evals/) to start
-# your own project, CI stays GREEN instead of red-failing on missing paths. The
-# commit-gate integrity check always runs. When you add your own code, add your
-# own test/lint steps here (or have the orchestrator do it).
+# The group key is the pull request NUMBER, not the branch name: two PRs can
+# share GitHub's default branch name (patch-1), and a shared key would cancel
+# each other's required checks. A push to main or a merge-queue entry has no
+# PR number, so it falls back to github.run_id, unique per run, leaving every
+# such run alone in its group with nothing for cancel-in-progress to cancel.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
-  lint:
+  # Keep this job's steps identical to governance-ci.yml's, the reusable copy child repos call;
+  # tests/workflows.test.js fails when they differ.
+  build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Commit-gate integrity (server-side backstop)
-        run: |
-          test -f .githooks/pre-commit || { echo "commit gate missing: .githooks/pre-commit"; exit 1; }
-          git check-attr text eol -- .githooks/pre-commit | grep -q 'eol: lf' \
-            || { echo "commit gate not LF-protected (autocrlf could corrupt it)"; exit 1; }
-          head -1 .githooks/pre-commit | grep -q '^#!/bin/sh' \
-            || { echo "commit gate shebang corrupt"; exit 1; }
-
-      - uses: actions/setup-python@v5
+      # fetch-depth 0: the em-dash gate below diffs against the default
+      # branch, which a shallow checkout would not have.
+      - uses: actions/checkout@v7
         with:
-          python-version: '3.11'
-
-      - name: Install lint + security tools
-        if: ${{ hashFiles('addons/*.py') != '' }}
-        run: pip install ruff bandit
-
-      - name: Ruff (Pyflakes + bugbear) on example add-ons
-        if: ${{ hashFiles('addons/*.py') != '' }}
-        run: ruff check --select F,B addons/
-
-      - name: Bandit security scan on example add-ons
-        if: ${{ hashFiles('addons/*.py') != '' }}
-        run: bandit -r addons/
-
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
         with:
-          python-version: '3.11'
-
-      - name: Pure geometry test (bpy-free)
-        if: ${{ hashFiles('addons/*.py') != '' }}
-        run: python tests/run_pure.py
-
-      - name: Pure phyllotaxis test (bpy-free)
-        if: ${{ hashFiles('addons/*.py') != '' }}
-        run: python tests/run_phyllotaxis_pure.py
-
-      - name: Mutation/tamper gate
-        if: ${{ hashFiles('addons/*.py') != '' }}
-        run: python tests/mutation_harness.py
-
-      - name: Install Blender runtime deps
-        if: ${{ hashFiles('addons/*.py') != '' }}
-        run: sudo apt-get update && sudo apt-get install -y libxrender1 libxi6 libxxf86vm1 libxfixes3 libxkbcommon0 libsm6 libgl1 libegl1 libgles2 libgl1-mesa-dri xvfb
-
-      - name: Cache Blender 5.1
-        if: ${{ hashFiles('addons/*.py') != '' }}
-        id: cache-blender
-        uses: actions/cache@v4
-        with:
-          path: blender
-          key: blender-5.1.0-linux-x64
-
-      - name: Download Blender 5.1
-        if: ${{ hashFiles('addons/*.py') != '' && steps.cache-blender.outputs.cache-hit != 'true' }}
-        run: |
-          curl -sSL https://download.blender.org/release/Blender5.1/blender-5.1.0-linux-x64.tar.xz -o blender.tar.xz
-          mkdir -p blender
-          tar -xf blender.tar.xz -C blender --strip-components=1
-
-      - name: Verify Blender
-        if: ${{ hashFiles('addons/*.py') != '' }}
-        run: ./blender/blender --version
-
-      - name: Headless operator test
-        if: ${{ hashFiles('addons/*.py') != '' }}
-        run: ./blender/blender --background --factory-startup --python-exit-code 1 --python tests/run_headless.py
-
-      - name: Phyllotaxis headless operator test
-        if: ${{ hashFiles('addons/*.py') != '' }}
-        run: ./blender/blender --background --factory-startup --python-exit-code 1 --python tests/run_phyllotaxis_headless.py
-
-      - name: Eval suite
-        if: ${{ hashFiles('addons/*.py') != '' }}
-        run: ./blender/blender --background --factory-startup --python-exit-code 1 --python evals/run_evals.py
-
-      # Visual-confirmation previews — render each add-on's output to a PNG so the
-      # owner (final eye, can't read code) can download and SEE the result. This is
-      # the HUMAN visual gate, NOT a correctness gate: the geometry is already
-      # proven by the tests/evals above. continue-on-error keeps a render hiccup
-      # from red-failing the build.
-      - name: Render add-on previews
-        if: ${{ hashFiles('addons/*.py') != '' }}
-        continue-on-error: true
-        env:
-          LIBGL_ALWAYS_SOFTWARE: '1'
-        run: |
-          xvfb-run -a ./blender/blender --background --factory-startup --python-exit-code 1 --python tools/render_preview.py -- bevel_bezier_corners
-          xvfb-run -a ./blender/blender --background --factory-startup --python-exit-code 1 --python tools/render_preview.py -- phyllotaxis
-
-      - name: Upload add-on previews
-        if: ${{ hashFiles('addons/*.py') != '' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: addon-previews
-          path: renders/*.png
-          if-no-files-found: warn
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - name: Tests
+        run: npm test
+      - name: Lint
+        run: npm run lint
+      - name: Format check
+        run: npm run format:check
+      # No argument: the script takes its base from GITHUB_BASE_REF on a pull_request
+      # event and from the event payload on a merge_group event; a push skips the guard.
+      - name: Token budget
+        run: npm run check:budget
+      # Scans the tree, not a diff, so it has no `if:`.
+      - name: Banned words
+        run: npm run check:banned
+      # Same base handling as the token budget step: validates seats.json, and on a pull_request or
+      # merge_group event also reports whether the PR qualifies for the configuration lane.
+      - name: Seats
+        run: npm run check:seats
+      # Checks the shape and length of each record in the design file and the design/ folder.
+      - name: Design records
+        run: npm run check:design
+      # Runs node directly, as below. A map in docCurrencyPaths must name docs that exist, and with
+      # docMapComplete every tracked file the repo owns must match a glob.
+      - name: Doc map
+        run: node scripts/check-doc-map.js
+      # Runs node directly: package.json never syncs to a child, the scripts do. A file the PR
+      # grows past fileSize.limit in repo-profile.json fails unless fileSize.allowed records it.
+      - name: File size check
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        run: node scripts/check-file-size.js
+      # Skill name, description and length limits, and the token ceiling for counted skills.
+      - name: Skill limits check
+        run: node scripts/check-skills.js
+      # Runs only on pull_request/merge_group: a direct push to main has no
+      # pull request, so no merge-base diff of added lines exists to judge.
+      - name: Em-dash gate
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        run: npm run check:emdash

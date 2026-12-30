@@ -1,0 +1,31 @@
+{
+  "name": "nutrition-mcp",
+  "private": true,
+  "version": "1.0.0",
+  "description": "An MCP server that logs what you eat and grades your day.",
+  "scripts": {
+    "test": "vitest run --passWithNoTests",
+    "buildlog": "node scripts/buildlog-glue.js",
+    "check:emdash": "node scripts/check-emdash.js",
+    "check:budget": "node scripts/check-token-budget.js",
+    "check:banned": "node scripts/check-banned-words.js",
+    "check:seats": "node scripts/check-seats.js",
+    "check:evidence": "node scripts/check-review-evidence.js",
+    "check:served": "node scripts/check-served-models.js",
+    "check:design": "node scripts/check-design-records.js DESIGN.md",
+    "check:docmap": "node scripts/check-doc-map.js",
+    "check:size": "node scripts/check-file-size.js",
+    "check:skills": "node scripts/check-skills.js",
+    "lint": "eslint . --max-warnings=0",
+    "format:check": "prettier --check .",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "globals": "^17.15.1",
+    "prettier": "^3.10.3",
+    "vitest": "^5.1.2"
+  }
+}
