@@ -121,7 +121,7 @@ describe('searchUsda', () => {
     expect(request?.headers).toEqual({ 'x-api-key': KEY, 'content-type': 'application/json' });
     expect(request?.redirect).toBe('manual');
     expect(searchBody(request)).toEqual({
-      query: 'ünïcode oreo & milk',
+      query: 'ünïcode oreo milk',
       dataType: ALL_TYPES,
       pageSize: 5,
     });
@@ -272,5 +272,13 @@ describe('scale', () => {
       sugar_g: 0.5,
       sodium_mg: 16.65,
     });
+  });
+});
+
+describe('searchUsda words', () => {
+  it('sends the words with search syntax taken out', async () => {
+    const { fetchFn, sent } = fakeFetch({ status: 200, json: { foods: [] } });
+    await searchUsda('Oreo OR "Milk" (-', KEY, fetchFn);
+    expect((searchBody(sent[0]) as { query: string }).query).toBe('oreo or milk');
   });
 });

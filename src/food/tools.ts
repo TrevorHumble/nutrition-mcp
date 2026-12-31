@@ -1,4 +1,5 @@
-// The food lookup tools: search by name (USDA) and look up a barcode (USDA, then Open Food Facts).
+// The food lookup tools: search by name (USDA and Open Food Facts together) and look up a barcode
+// (USDA, then Open Food Facts).
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import {
@@ -7,14 +8,36 @@ import {
   FoodResultSchema,
   FoodServiceUnavailable,
   NUTRIENT_LABELS,
+  FoodSourceSchema,
   type Nutrients,
+  roundFood,
+  searchWords,
 } from './nutrients';
-import { findOffByBarcode } from './open-food-facts';
+import { findOffByBarcode, searchOff } from './open-food-facts';
 import { findUsdaByBarcode, searchUsda } from './usda';
 
 export const UNAVAILABLE_TEXT = 'The food lookup is unavailable right now. Try again later.';
 export const KEY_REFUSED_TEXT =
   "The food lookup is off: USDA refused the server's key. Replace the key with npx wrangler secret put USDA_API_KEY.";
+// Shown below Open Food Facts results when USDA refused the key; KEY_REFUSED_TEXT would say the lookup is off.
+export const KEY_REFUSED_NOTICE =
+  "USDA refused the server's key, so only Open Food Facts results are shown. Replace the key with npx wrangler secret put USDA_API_KEY.";
+const SEARCH_AGAIN =
+  'search again with more words, such as "raw banana" for a plain food or "oreo original" for a brand';
+export const SEARCH_HINT = `If no result is the food itself, ${SEARCH_AGAIN}.`;
+export const NO_MATCH_HINT = `To find it, ${SEARCH_AGAIN}.`;
+// Each service gives at most this many results, so a reply holds at most ten. Live, the fourth and
+// fifth rows held the food itself where three missed it ("cooked bacon", "taco bell crunchy taco").
+const PER_SERVICE = 5;
+
+/** The two lists taken in turn, first[0], second[0], first[1] and so on, then the longer one's rest. */
+export function alternate<T>(first: T[], second: T[]): T[] {
+  const rows: T[] = [];
+  for (let i = 0; i < Math.max(first.length, second.length); i++) {
+    rows.push(...first.slice(i, i + 1), ...second.slice(i, i + 1));
+  }
+  return rows;
+}
 const OFF_NOTICE = 'Data from Open Food Facts (ODbL)';
 
 const ResultsSchema = z.object({ results: z.array(FoodResultSchema) });
@@ -51,10 +74,13 @@ export function formatResult(food: FoodResult, index: number): string {
   return lines.join('\n');
 }
 
-function found(results: FoodResult[]): ToolReply {
+function found(results: FoodResult[], extraLines: string[] = []): ToolReply {
+  // One rounding pass, so every service's numbers reach Claude at the same precision.
+  const rounded = results.map(roundFood);
+  const text = [rounded.map(formatResult).join('\n\n'), ...extraLines].join('\n\n');
   return {
-    content: [{ type: 'text', text: results.map(formatResult).join('\n\n') }],
-    structuredContent: { results },
+    content: [{ type: 'text', text }],
+    structuredContent: { results: rounded },
   };
 }
 
@@ -98,21 +124,48 @@ export async function lookupBarcode(
   return noMatch(`No match for barcode ${barcode}. Try searching by the product's name.`);
 }
 
+/** A down service's notice line, shown when the other service has results. */
+function downNotice(error: FoodServiceUnavailable): string {
+  if (error.keyRefused) return KEY_REFUSED_NOTICE;
+  const others = FoodSourceSchema.options.filter((service) => service !== error.service);
+  return `${error.service} was unavailable, so only ${others.join(' and ')} results are shown.`;
+}
+
+/**
+ * The name search's answer: USDA's top 5 and Open Food Facts' 5 most-scanned, asked together and
+ * taken in turn, USDA first. A service that is down leaves out its results with a notice; no results
+ * and a service down give the unavailable reply, as the barcode tool does.
+ */
 export async function searchFoods(
   query: string,
   usdaKey: string,
   fetchFn: FetchFn = fetch
 ): Promise<ToolReply> {
-  try {
-    const results = await searchUsda(query, usdaKey, fetchFn);
-    return results.length > 0
-      ? found(results)
-      : noMatch(`No match for "${query}". Try other words.`);
-  } catch (error) {
-    if (!(error instanceof FoodServiceUnavailable)) throw error;
-    logDown(error);
-    return unavailable(error.keyRefused);
+  // Words that are only search syntax ("???") would match everything, so neither service is asked.
+  if (!searchWords(query)) return noMatch(`No match for "${query}". ${NO_MATCH_HINT}`);
+  const settled = await Promise.allSettled(
+    [searchUsda(query, usdaKey, fetchFn), searchOff(query, fetchFn)].map((search) =>
+      search.then((foods) => foods.slice(0, PER_SERVICE))
+    )
+  );
+  const lists: FoodResult[][] = [];
+  const down: FoodServiceUnavailable[] = [];
+  for (const outcome of settled) {
+    if (outcome.status === 'fulfilled') lists.push(outcome.value);
+    else if (outcome.reason instanceof FoodServiceUnavailable) down.push(outcome.reason);
+    // A mapping bug must fail loudly, not read as a service being down.
+    else throw outcome.reason;
   }
+  down.forEach(logDown);
+  // Rows alternate, so a brand's package is not pushed below five USDA foods made with the brand.
+  const results = alternate(lists[0] ?? [], lists[1] ?? []);
+  const keyRefused = down.some((error) => error.keyRefused);
+  if (results.length === 0) {
+    return down.length > 0
+      ? unavailable(keyRefused)
+      : noMatch(`No match for "${query}". ${NO_MATCH_HINT}`);
+  }
+  return found(results, [...down.map(downNotice), SEARCH_HINT]);
 }
 
 const FACTS =
@@ -123,14 +176,14 @@ export function registerFoodTools(server: McpServer, { usdaKey }: { usdaKey: str
     'search_foods',
     {
       title: 'Search foods',
-      description: `Nutrition facts for up to five foods matching a name, from USDA FoodData Central: ${FACTS}. USDA matches words, not meaning, so name the kind of food: "oreo cookies", not "oreo"; "raw banana", not "banana". If no result is the food itself (the cookie, not a cereal or ice cream made with it), search again with more words before answering.`,
+      description: `Nutrition facts for up to ten foods matching a name. Up to five come from USDA FoodData Central and up to five packaged products from Open Food Facts, from any country, ordered by how many people scanned them. The rows alternate, USDA first, and each names its service. Each gives ${FACTS}. When both services have the same food, use USDA's numbers, or Open Food Facts' where USDA's are n/a. Search a brand by its name alone first: "oreo", not "oreo cookies"; extra words can push the product itself out of the results. An Open Food Facts package from another country is fine to use. For a plain food, name its form: "raw banana", not "banana". Skip foods made with the searched food (an ice cream made with the cookie). If no result is the food itself, search again with more words before answering.`,
       inputSchema: z.object({
         query: z
           .string()
           .trim()
           .min(1)
           .max(100)
-          .describe('Food name with its kind, such as "oreo cookies" or "raw banana"'),
+          .describe('Food name, such as "oreo" or "raw banana"'),
       }),
       outputSchema: ResultsSchema,
     },

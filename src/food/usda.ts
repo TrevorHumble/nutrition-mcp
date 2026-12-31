@@ -9,6 +9,7 @@ import {
   type Nutrients,
   round,
   scale,
+  searchWords,
   toNumber,
 } from './nutrients';
 
@@ -131,7 +132,11 @@ export async function searchUsda(
   key: string,
   fetchFn: FetchFn = fetch
 ): Promise<FoodResult[]> {
-  const foods = await search({ query, dataType: ALL_TYPES, pageSize: PAGE_SIZE }, key, fetchFn);
+  const foods = await search(
+    { query: searchWords(query), dataType: ALL_TYPES, pageSize: PAGE_SIZE },
+    key,
+    fetchFn
+  );
   return foods.map(mapUsdaFood).filter((food) => food !== null);
 }
 

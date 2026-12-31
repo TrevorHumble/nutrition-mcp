@@ -12,7 +12,7 @@ Only the GitHub account whose numeric id is `ALLOWED_GITHUB_ID` in `wrangler.jso
 
 ## Private data
 
-The food log and the goals are the owner's health data. The two outside food services are USDA FoodData Central (name search and barcode, with the USDA key) and Open Food Facts (barcode only, no key). A lookup sends only the words or barcode, plus the key (as a header) to USDA or the app name `food-lookup/1.0` to Open Food Facts. No log line, goal or total is ever sent to one. Cloudflare adds a `CF-Worker` header, which likely names the account's workers.dev subdomain, to every outgoing request; the owner accepted the header (`design/11-food-lookup.md`). Where the log is stored is decided in the issue that adds it, since the server no longer runs on the owner's PC.
+The food log and the goals are the owner's health data. The two outside food services are USDA FoodData Central (name search and barcode, with the USDA key) and Open Food Facts (name search and barcode, no key). A lookup sends only the words or barcode, plus the key (as a header) to USDA or the app name `food-lookup/1.0` to Open Food Facts. No log line, goal or total is ever sent to one. Cloudflare adds a `CF-Worker` header, which likely names the account's workers.dev subdomain, to every outgoing request; the owner accepted the header (`design/11-food-lookup.md`). Where the log is stored is decided in the issue that adds it, since the server no longer runs on the owner's PC.
 
 Secrets live in Cloudflare (`npx wrangler secret put`), never in a file in this repo. The server's address (`MCP_RESOURCE`) is one of them: never write it into a file, issue, PR or commit here. `.dev.vars` is ignored by git for local secrets.
 

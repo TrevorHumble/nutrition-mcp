@@ -1,4 +1,5 @@
-// The food result both outside services map into, its schema, and the fetch helper both use.
+// What both outside services share: the food result and its schema, the reply rounding, the
+// search-word rule and the fetch helper.
 import { z } from 'zod';
 
 const amount = z.number().nullable();
@@ -48,10 +49,12 @@ export type FoodResult = z.infer<typeof FoodResultSchema>;
 
 /** A food service did not answer usably: down, out of lookups, too slow, refused the key, or sent junk. */
 export class FoodServiceUnavailable extends Error {
+  readonly service: FoodSource;
   readonly keyRefused: boolean;
   constructor(service: FoodSource, reason: string, keyRefused = false) {
     super(`${service}: ${reason}`);
     this.name = 'FoodServiceUnavailable';
+    this.service = service;
     this.keyRefused = keyRefused;
   }
 }
@@ -72,10 +75,13 @@ export function toNumber(value: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** Trimmed outside text, at most 200 characters, or undefined when empty. */
+/**
+ * Outside text on one line, at most 200 characters, or undefined when empty. Anyone can edit an
+ * Open Food Facts name, and a line break in one could print as a fake result or notice in the reply.
+ */
 export function cleanText(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
-  const text = value.trim();
+  const text = value.replace(/\s+/g, ' ').trim();
   if (!text) return undefined;
   return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT - 3)}...` : text;
 }
@@ -83,6 +89,34 @@ export function cleanText(value: unknown): string | undefined {
 /** Two decimal places, the precision of every number in a reply. */
 export function round(value: number): number {
   return Math.round(value * 100) / 100;
+}
+
+/** A result with every number at reply precision, whichever service it came from. */
+export function roundFood(food: FoodResult): FoodResult {
+  const roundAll = (n: Nutrients): Nutrients =>
+    Object.fromEntries(
+      Object.entries(n).map(([key, value]) => [key, value === null ? null : round(value)])
+    ) as Nutrients;
+  const rounded: FoodResult = { ...food, per100: roundAll(food.per100) };
+  if (food.perServing) rounded.perServing = roundAll(food.perServing);
+  return rounded;
+}
+
+/**
+ * The words with search syntax taken out, for both services. Both read Lucene syntax, and live,
+ * uppercase AND, OR or NOT, a lone quote, apostrophe, bracket, hyphen, colon, slash, backslash or
+ * < > each got HTTP 400 from at least one of them, which would read as the service being down.
+ * So the words are lowercased, apostrophes are dropped ("hersheys" finds Hershey's) and every
+ * other syntax character becomes a space ("coca cola" finds Coca-Cola). An empty result means
+ * nothing searchable is left.
+ */
+export function searchWords(query: string): string {
+  return query
+    .toLowerCase()
+    .replace(/['\u2018\u2019`]/g, '')
+    .replace(/[+\-&|!(){}[\]^"\u201c\u201d~*?:\\/<>=]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 /** Nutrients for `amount` g or ml of a food, from its per-100 values. A missing value stays missing. */

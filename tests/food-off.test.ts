@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { FoodServiceUnavailable } from '../src/food/nutrients';
-import { findOffByBarcode, OFF_FIELDS } from '../src/food/open-food-facts';
-import { fakeFetch, OFF_COKE, OFF_EMPTY, OFF_NOT_FOUND, OFF_OREO } from './food-fakes';
+import {
+  findOffByBarcode,
+  OFF_FIELDS,
+  OFF_SEARCH_FIELDS,
+  searchOff,
+} from '../src/food/open-food-facts';
+import {
+  fakeFetch,
+  OFF_COKE,
+  OFF_EMPTY,
+  OFF_NOT_FOUND,
+  OFF_OREO,
+  OFF_SEARCH_HIT,
+  offHit,
+} from './food-fakes';
 
 describe('findOffByBarcode', () => {
   it('maps a product per 100 g, converts sodium to mg and scales the gram serving', async () => {
@@ -161,5 +174,98 @@ describe('findOffByBarcode', () => {
     await expect(
       findOffByBarcode('0044000032029', fakeFetch(new TypeError('reset')).fetchFn)
     ).rejects.toBeInstanceOf(FoodServiceUnavailable);
+  });
+});
+
+describe('searchOff', () => {
+  it('sends only the cleaned words, the fixed parameters and the generic app name', async () => {
+    const { fetchFn, sent } = fakeFetch({ status: 200, json: { hits: [] } });
+    await searchOff('Oreo AND "x', fetchFn);
+    expect(sent).toHaveLength(1);
+    const { url, method, headers, body, redirect } = sent[0]!;
+    expect(url.origin + url.pathname).toBe('https://search.openfoodfacts.org/search');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      q: 'oreo and x',
+      page_size: '10',
+      sort_by: '-unique_scans_n',
+      langs: 'en',
+      fields: OFF_SEARCH_FIELDS,
+    });
+    expect(method).toBe('GET');
+    expect(headers).toEqual({ 'user-agent': 'food-lookup/1.0' });
+    expect(body).toBeUndefined();
+    expect(redirect).toBe('manual');
+  });
+
+  it('maps a hit, with its tag brands, per 100 g and per serving', async () => {
+    const { fetchFn } = fakeFetch({ status: 200, json: { hits: [OFF_SEARCH_HIT] } });
+    const [food] = await searchOff('oreo', fetchFn);
+    expect(food).toMatchObject({
+      name: 'OREO ORIGINAL',
+      brand: 'OREO',
+      source: 'Open Food Facts',
+      sourceId: '7622300336738',
+      sourceUrl: 'https://world.openfoodfacts.org/product/7622300336738',
+      per100Unit: 'g',
+      servingText: '11.0g',
+    });
+    expect(food?.per100.calories).toBe(472);
+    expect(food?.perServing?.calories).toBe(51.92);
+  });
+
+  it('keeps hits scanned at least 5 times, with a missing count read as 0', async () => {
+    const hits = [
+      offHit('1', 'Four', 4),
+      offHit('2', 'Five', 5),
+      offHit('3', 'Missing', undefined),
+      offHit('4', 'Many', 300),
+      offHit('5', 'More', 200),
+      offHit('6', 'Fourth kept', 100),
+    ];
+    const { fetchFn } = fakeFetch({ status: 200, json: { hits } });
+    const foods = await searchOff('x', fetchFn);
+    expect(foods.map((food) => food.name)).toEqual(['Five', 'Many', 'More', 'Fourth kept']);
+  });
+
+  it('drops a hit with no numbers, numbers of the wrong shape, null scans, a bad code, or no object', async () => {
+    const hits = [
+      { ...offHit('1', 'No numbers', 50), nutriments: {} },
+      offHit('not-digits', 'Bad code', 50),
+      null,
+      'text',
+      { ...offHit('3', 'Null numbers', 50), nutriments: null },
+      { ...offHit('4', 'Text numbers', 50), nutriments: 'none' },
+      { ...offHit('5', 'Null scans', 50), unique_scans_n: null },
+      offHit('2', 'Kept', 50),
+    ];
+    const { fetchFn } = fakeFetch({ status: 200, json: { hits } });
+    expect((await searchOff('x', fetchFn)).map((food) => food.name)).toEqual(['Kept']);
+  });
+
+  it('shows brand tags as entered and drops the tag "unknown"', async () => {
+    const hits = [
+      { ...offHit('1', 'A', 50), brands: ["xx:Hershey's", 'xx:unknown', 'xx:hershey-s'] },
+      { ...offHit('2', 'B', 50), brands: ['xx:unknown'] },
+    ];
+    const { fetchFn } = fakeFetch({ status: 200, json: { hits } });
+    const [a, b] = await searchOff('x', fetchFn);
+    expect(a?.brand).toBe("Hershey's, hershey-s");
+    expect(b?.brand).toBeUndefined();
+  });
+
+  it('gives no results for a reply with no hits list', async () => {
+    const { fetchFn } = fakeFetch({ status: 200, json: { count: 0 } });
+    expect(await searchOff('x', fetchFn)).toEqual([]);
+  });
+
+  it('throws FoodServiceUnavailable on a refused search or a network error', async () => {
+    for (const reply of [
+      { status: 400, json: {} },
+      { status: 503, text: '<html>' },
+      new TypeError('down'),
+    ]) {
+      const { fetchFn } = fakeFetch(reply);
+      await expect(searchOff('x', fetchFn)).rejects.toBeInstanceOf(FoodServiceUnavailable);
+    }
   });
 });
