@@ -2,7 +2,7 @@
 
 A private MCP server that Claude can use from every chat: Claude on the web and phone, Claude Code, and Claude Code cloud sessions. It runs on Cloudflare's free plan, so it answers when your computer is off. Only your GitHub account can sign in.
 
-Today it has one tool, `server_status`, which proves the connection works. Food lookup, the log and the daily grade come next.
+It looks up a food's nutrition by name or barcode, from USDA FoodData Central and Open Food Facts. The food log and the daily grade come next.
 
 ## Setup
 
@@ -20,13 +20,13 @@ You need a Cloudflare account (the free plan is enough), a GitHub account, and N
    npx wrangler login --scopes account:read user:read workers:write workers_scripts:write workers_kv:write
    ```
 
-3. Make the storage for sign-in tokens, then put the `id` it prints into `wrangler.jsonc` under `kv_namespaces`. If Wrangler offers to add it for you, accept the defaults.
+3. Make the storage for sign-in tokens, then put the `id` it prints into `wrangler.jsonc` under `kv_namespaces`, in place of the id there, which belongs to this repo's owner. If Wrangler offers to add it for you, accept the defaults.
 
    ```
    npx wrangler kv namespace create OAUTH_KV
    ```
 
-4. Find your workers.dev subdomain in the Cloudflare dashboard, under Workers & Pages (if none shows, pick one there). The server's address is `https://nutrition-mcp.<subdomain>.workers.dev`. Keep it to yourself: it goes into Cloudflare as a secret in step 7, never into this repo.
+4. Find your workers.dev subdomain in the Cloudflare dashboard, under Workers & Pages (if none shows, pick one there). The server's address is `https://nutrition-mcp.<subdomain>.workers.dev`. Keep it to yourself: it goes into Cloudflare as a secret in step 8, never into this repo.
 
 5. In `wrangler.jsonc`, set `ALLOWED_GITHUB_ID` to your numeric GitHub id. The value in the file belongs to this repo's owner. To find yours: `gh api user --jq .id`, or open `https://api.github.com/users/<your-username>` and read `id`.
 
@@ -37,30 +37,37 @@ You need a Cloudflare account (the free plan is enough), a GitHub account, and N
 
    Then make a client secret on the app's page.
 
-7. Give Cloudflare the four secrets. Each command asks you to paste the value. The first one asks whether to create the Worker; answer yes.
+7. Get a free USDA FoodData Central key at https://fdc.nal.usda.gov/api-key-signup and copy the key it gives you.
+
+8. Give Cloudflare the five secrets. Each command asks you to paste the value. The first one asks whether to create the Worker; answer yes.
 
    ```
    npx wrangler secret put MCP_RESOURCE
    npx wrangler secret put GITHUB_CLIENT_ID
    npx wrangler secret put GITHUB_CLIENT_SECRET
    npx wrangler secret put COOKIE_ENCRYPTION_KEY
+   npx wrangler secret put USDA_API_KEY
    ```
 
    For `MCP_RESOURCE`, paste the address from step 4 with `/mcp` on the end. For `COOKIE_ENCRYPTION_KEY`, paste random text of 32 characters or more, such as the output of `node -e "console.log(crypto.randomBytes(32).toString('hex'))"`.
 
-8. Deploy:
+9. Deploy:
 
    ```
    npm run deploy
    ```
 
-9. In claude.ai, open Customize, then Connectors, then Add custom connector. Paste the address from step 4 with `/mcp` on the end. The server shows an Allow page, then sends you to GitHub to sign in.
+10. In claude.ai, open Customize, then Connectors, then Add custom connector. Paste the address from step 4 with `/mcp` on the end. The server shows an Allow page, then sends you to GitHub to sign in.
 
 You add the connector once. Claude on the web and phone, Claude Code signed in to the same account, and Claude Code cloud sessions all pick it up. In Claude Code, `/mcp` lists it as a claude.ai server.
 
 ## Connection check
 
 Ask Claude: "Is the nutrition server running?" It answers with the server's name and version.
+
+## Food lookup
+
+Ask Claude about a food by name ("How many calories are in an Oreo?") or by barcode. Each answer gives calories, protein, carbs, fat, fiber, sugar and sodium per 100 g (per 100 ml for a drink), with n/a where the record has none, plus per serving when the label gives the serving in that unit. A name search uses USDA; naming the kind of food ("oreo cookies", "raw banana") finds the food itself, not a dish made with it. A barcode tries USDA, then Open Food Facts. What each lookup sends: `REPO-RULES.md`, Private data.
 
 ## Access
 
