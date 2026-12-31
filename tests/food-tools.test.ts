@@ -2,9 +2,25 @@
 import { createExecutionContext, env } from 'cloudflare:test';
 import { createMcpHandler } from 'agents/mcp/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { KEY_REFUSED_TEXT, UNAVAILABLE_TEXT } from '../src/food/tools';
+import type { FetchFn } from '../src/food/nutrients';
+import {
+  KEY_REFUSED_NOTICE,
+  KEY_REFUSED_TEXT,
+  NO_MATCH_HINT,
+  SEARCH_HINT,
+  searchFoods,
+  UNAVAILABLE_TEXT,
+} from '../src/food/tools';
+import * as usda from '../src/food/usda';
 import { createServer } from '../src/server';
-import { OFF_NOT_FOUND, OFF_COKE, OFF_OREO, USDA_BRANDED, USDA_SR_LEGACY } from './food-fakes';
+import {
+  OFF_COKE,
+  OFF_NOT_FOUND,
+  OFF_OREO,
+  OFF_SEARCH_HIT,
+  USDA_BRANDED,
+  USDA_SR_LEGACY,
+} from './food-fakes';
 
 const handler = createMcpHandler(createServer);
 
@@ -56,17 +72,27 @@ function stubServices(byHost: Record<string, (Response | Error)[]>): string[] {
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 const USDA = 'api.nal.usda.gov';
 const OFF = 'world.openfoodfacts.org';
+const OFF_SEARCH = 'search.openfoodfacts.org';
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
 describe('search_foods', () => {
-  it('answers with each food, its source and its numbers', async () => {
-    stubServices({ [USDA]: [json(200, { foods: [USDA_BRANDED, USDA_SR_LEGACY] })] });
+  const offHits = (...hits: unknown[]) => json(200, { hits });
+
+  it('lists USDA first, then Open Food Facts, with sources, numbers and the hint line', async () => {
+    stubServices({
+      [USDA]: [json(200, { foods: [USDA_BRANDED, USDA_SR_LEGACY] })],
+      [OFF_SEARCH]: [offHits(OFF_SEARCH_HIT)],
+    });
     const result = await call('search_foods', { query: 'oreo' });
     expect(result.isError).toBeFalsy();
-    expect(result.structuredContent?.results).toHaveLength(2);
+    expect(result.structuredContent?.results.map((food) => food.source)).toEqual([
+      'USDA FoodData Central',
+      'USDA FoodData Central',
+      'Open Food Facts',
+    ]);
     const text = result.content[0]!.text;
     expect(text).toContain("1. OREO CEREAL, OREO (OREO O'S), USDA FoodData Central");
     expect(text).toContain(
@@ -75,31 +101,120 @@ describe('search_foods', () => {
     expect(text).toContain('Per serving (1 cup (30 g)): 120 kcal');
     expect(text).toContain('2. Bananas, raw, USDA FoodData Central');
     expect(text).toContain('fiber n/a');
+    expect(text).toContain('3. OREO ORIGINAL (OREO), Open Food Facts');
+    expect(text).toContain('Per serving (11.0g): 51.92 kcal');
+    expect(text).toContain('https://world.openfoodfacts.org/product/7622300336738');
+    expect(text.endsWith(`\n\n${SEARCH_HINT}`)).toBe(true);
   });
 
-  it('says no match and suggests other words when USDA finds nothing', async () => {
-    stubServices({ [USDA]: [json(200, { foods: [] })] });
+  it('asks neither service when the words are only search syntax', async () => {
+    const asked = stubServices({});
+    const result = await call('search_foods', { query: '???' });
+    expect(result.isError).toBeFalsy();
+    expect(asked).toEqual([]);
+    expect(result.content[0]!.text).toBe(`No match for "???". ${NO_MATCH_HINT}`);
+  });
+
+  it('keeps Open Food Facts to its 3 most-scanned', async () => {
+    const hits = ['1', '2', '3', '4'].map((code) => ({
+      ...OFF_SEARCH_HIT,
+      code,
+      product_name: `P${code}`,
+    }));
+    stubServices({ [USDA]: [json(200, { foods: [] })], [OFF_SEARCH]: [offHits(...hits)] });
+    const result = await call('search_foods', { query: 'p' });
+    expect(result.structuredContent?.results.map((food) => food.name)).toEqual(['P1', 'P2', 'P3']);
+  });
+
+  it('rounds long decimals a product stores', async () => {
+    const hit = {
+      ...OFF_SEARCH_HIT,
+      nutriments: { 'energy-kcal_100g': 522.80701754386, fat_100g: 34.9122807017544 },
+    };
+    stubServices({ [USDA]: [json(200, { foods: [] })], [OFF_SEARCH]: [offHits(hit)] });
+    const result = await call('search_foods', { query: 'oreo' });
+    expect(result.content[0]!.text).toContain('Per 100 g: 522.81 kcal');
+    expect(result.content[0]!.text).toContain('fat 34.91 g');
+  });
+
+  it('keeps USDA to its top 3', async () => {
+    const five = [1, 2, 3, 4, 5].map((n) => ({
+      ...USDA_SR_LEGACY,
+      fdcId: n,
+      description: `Food ${n}`,
+    }));
+    stubServices({ [USDA]: [json(200, { foods: five })], [OFF_SEARCH]: [offHits()] });
+    const result = await call('search_foods', { query: 'food' });
+    expect(result.structuredContent?.results.map((food) => food.name)).toEqual([
+      'Food 1',
+      'Food 2',
+      'Food 3',
+    ]);
+  });
+
+  it('says no match, with the hint line, when both services find nothing', async () => {
+    stubServices({ [USDA]: [json(200, { foods: [] })], [OFF_SEARCH]: [offHits()] });
     const result = await call('search_foods', { query: 'zzzz' });
     expect(result.isError).toBeFalsy();
-    expect(result.content[0]!.text).toBe('No match for "zzzz". Try other words.');
+    expect(result.content[0]!.text).toBe(`No match for "zzzz". ${NO_MATCH_HINT}`);
   });
 
-  it('says the lookup is unavailable, with no numbers, when USDA is out of lookups', async () => {
-    stubServices({ [USDA]: [json(429, { error: { code: 'OVER_RATE_LIMIT' } })] });
+  it('shows Open Food Facts results and says USDA was unavailable when USDA is down', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    stubServices({ [USDA]: [json(429, {})], [OFF_SEARCH]: [offHits(OFF_SEARCH_HIT)] });
+    const result = await call('search_foods', { query: 'oreo' });
+    expect(result.isError).toBeFalsy();
+    expect(result.content[0]!.text).toContain(
+      `USDA FoodData Central was unavailable, so only Open Food Facts results are shown.\n\n${SEARCH_HINT}`
+    );
+  });
+
+  it('shows USDA results and says Open Food Facts was unavailable when it is down', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    stubServices({
+      [USDA]: [json(200, { foods: [USDA_SR_LEGACY] })],
+      [OFF_SEARCH]: [new TypeError('down')],
+    });
+    const result = await call('search_foods', { query: 'raw banana' });
+    expect(result.structuredContent?.results).toHaveLength(1);
+    expect(result.content[0]!.text).toContain(
+      'Open Food Facts was unavailable, so only USDA FoodData Central results are shown.'
+    );
+  });
+
+  it('names the refused USDA key above Open Food Facts results', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    stubServices({ [USDA]: [json(403, {})], [OFF_SEARCH]: [offHits(OFF_SEARCH_HIT)] });
+    const result = await call('search_foods', { query: 'oreo' });
+    expect(result.isError).toBeFalsy();
+    expect(result.content[0]!.text).toContain(`${KEY_REFUSED_NOTICE}\n\n${SEARCH_HINT}`);
+    expect(errors).toHaveBeenCalledWith('food lookup: USDA FoodData Central: HTTP 403');
+    expect(String(errors.mock.calls)).not.toContain('test-usda-key');
+  });
+
+  it('says the key was refused when USDA refuses it and Open Food Facts has no match', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    stubServices({ [USDA]: [json(403, {})], [OFF_SEARCH]: [offHits()] });
+    const result = await call('search_foods', { query: 'oreo' });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toBe(KEY_REFUSED_TEXT);
+  });
+
+  it('says the lookup is unavailable when one service is down and the other has no match', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    stubServices({ [USDA]: [json(200, { foods: [] })], [OFF_SEARCH]: [json(503, {})] });
     const result = await call('search_foods', { query: 'oreo' });
     expect(result.isError).toBe(true);
     expect(result.content[0]!.text).toBe(UNAVAILABLE_TEXT);
     expect(result.structuredContent).toBeUndefined();
   });
 
-  it('says the USDA key was refused when USDA answers 403', async () => {
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    stubServices({ [USDA]: [json(403, { error: { code: 'API_KEY_INVALID' } })] });
+  it('says the lookup is unavailable when both services are down', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    stubServices({ [USDA]: [json(500, {})], [OFF_SEARCH]: [json(500, {})] });
     const result = await call('search_foods', { query: 'oreo' });
     expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toBe(KEY_REFUSED_TEXT);
-    expect(errors).toHaveBeenCalledWith('food lookup: USDA FoodData Central: HTTP 403');
-    expect(String(errors.mock.calls)).not.toContain('test-usda-key');
+    expect(result.content[0]!.text).toBe(UNAVAILABLE_TEXT);
   });
 
   it('refuses a query over 100 characters', async () => {
@@ -117,6 +232,13 @@ describe('search_foods', () => {
   });
 });
 
+describe('searchFoods', () => {
+  it('rethrows an error that is not a service being down', async () => {
+    const fetchFn = (async () => new Response('{}', { status: 200 })) as FetchFn;
+    vi.spyOn(usda, 'searchUsda').mockRejectedValue(new RangeError('mapping bug'));
+    await expect(searchFoods('oreo', 'key', fetchFn)).rejects.toBeInstanceOf(RangeError);
+  });
+});
 describe('lookup_barcode', () => {
   it('answers from USDA when USDA has the product, without asking Open Food Facts', async () => {
     const asked = stubServices({ [USDA]: [json(200, { foods: [USDA_BRANDED] })] });

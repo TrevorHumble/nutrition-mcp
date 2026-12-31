@@ -159,3 +159,38 @@ export const OFF_NOT_FOUND = {
   status: 0,
   status_verbose: 'product not found',
 };
+
+// A search hit as search.openfoodfacts.org returned it on 2026-12-31: brands come as taxonomy tags.
+export const OFF_SEARCH_HIT = {
+  code: '7622300336738',
+  brands: ['xx:OREO'],
+  product_quantity_unit: 'g',
+  unique_scans_n: 298,
+  serving_quantity: 11.0,
+  serving_quantity_unit: 'g',
+  serving_size: '11.0g',
+  nutriments: {
+    'energy-kcal_100g': 472.0,
+    'energy-kj_100g': 1960.4,
+    fat_100g: 19.0,
+    carbohydrates_100g: 67.0,
+    sugars_100g: 35.0,
+    proteins_100g: 5.6,
+    fiber_100g: 2.9,
+    sodium_100g: 0.299,
+  },
+  product_name: 'OREO ORIGINAL',
+  _score: null,
+};
+
+/** A search hit with the given code, name and scan count. */
+export function offHit(
+  code: string,
+  name: string,
+  scans: number | undefined
+): Record<string, unknown> {
+  const hit: Record<string, unknown> = { ...OFF_SEARCH_HIT, code, product_name: name };
+  if (scans === undefined) delete hit.unique_scans_n;
+  else hit.unique_scans_n = scans;
+  return hit;
+}
