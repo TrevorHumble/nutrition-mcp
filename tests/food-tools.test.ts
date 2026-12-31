@@ -6,6 +6,7 @@ import type { FetchFn } from '../src/food/nutrients';
 import {
   KEY_REFUSED_NOTICE,
   KEY_REFUSED_TEXT,
+  alternate,
   NO_MATCH_HINT,
   SEARCH_HINT,
   searchFoods,
@@ -78,10 +79,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('alternate', () => {
+  it('takes the lists in turn, then the rest of the longer one', () => {
+    expect(alternate(['1', '2', '3'], ['a'])).toEqual(['1', 'a', '2', '3']);
+    expect(alternate([], ['a', 'b'])).toEqual(['a', 'b']);
+    expect(alternate(['1'], [])).toEqual(['1']);
+  });
+});
+
 describe('search_foods', () => {
   const offHits = (...hits: unknown[]) => json(200, { hits });
 
-  it('lists USDA first, then Open Food Facts, with sources, numbers and the hint line', async () => {
+  it('alternates USDA and Open Food Facts, USDA first, with sources, numbers and the hint line', async () => {
     stubServices({
       [USDA]: [json(200, { foods: [USDA_BRANDED, USDA_SR_LEGACY] })],
       [OFF_SEARCH]: [offHits(OFF_SEARCH_HIT)],
@@ -90,8 +99,8 @@ describe('search_foods', () => {
     expect(result.isError).toBeFalsy();
     expect(result.structuredContent?.results.map((food) => food.source)).toEqual([
       'USDA FoodData Central',
-      'USDA FoodData Central',
       'Open Food Facts',
+      'USDA FoodData Central',
     ]);
     const text = result.content[0]!.text;
     expect(text).toContain("1. OREO CEREAL, OREO (OREO O'S), USDA FoodData Central");
@@ -99,9 +108,9 @@ describe('search_foods', () => {
       'Per 100 g: 400 kcal, protein 3.33 g, carbs 83.3 g, fat 5 g, fiber 3.3 g, sugar 43.3 g, sodium 500 mg'
     );
     expect(text).toContain('Per serving (1 cup (30 g)): 120 kcal');
-    expect(text).toContain('2. Bananas, raw, USDA FoodData Central');
+    expect(text).toContain('3. Bananas, raw, USDA FoodData Central');
     expect(text).toContain('fiber n/a');
-    expect(text).toContain('3. OREO ORIGINAL (OREO), Open Food Facts');
+    expect(text).toContain('2. OREO ORIGINAL (OREO), Open Food Facts');
     expect(text).toContain('Per serving (11.0g): 51.92 kcal');
     expect(text).toContain('https://world.openfoodfacts.org/product/7622300336738');
     expect(text.endsWith(`\n\n${SEARCH_HINT}`)).toBe(true);
@@ -115,15 +124,21 @@ describe('search_foods', () => {
     expect(result.content[0]!.text).toBe(`No match for "???". ${NO_MATCH_HINT}`);
   });
 
-  it('keeps Open Food Facts to its 3 most-scanned', async () => {
-    const hits = ['1', '2', '3', '4'].map((code) => ({
+  it('keeps Open Food Facts to its 5 most-scanned', async () => {
+    const hits = ['1', '2', '3', '4', '5', '6'].map((code) => ({
       ...OFF_SEARCH_HIT,
       code,
       product_name: `P${code}`,
     }));
     stubServices({ [USDA]: [json(200, { foods: [] })], [OFF_SEARCH]: [offHits(...hits)] });
     const result = await call('search_foods', { query: 'p' });
-    expect(result.structuredContent?.results.map((food) => food.name)).toEqual(['P1', 'P2', 'P3']);
+    expect(result.structuredContent?.results.map((food) => food.name)).toEqual([
+      'P1',
+      'P2',
+      'P3',
+      'P4',
+      'P5',
+    ]);
   });
 
   it('rounds long decimals a product stores', async () => {
@@ -137,18 +152,20 @@ describe('search_foods', () => {
     expect(result.content[0]!.text).toContain('fat 34.91 g');
   });
 
-  it('keeps USDA to its top 3', async () => {
-    const five = [1, 2, 3, 4, 5].map((n) => ({
+  it('keeps USDA to its top 5', async () => {
+    const six = [1, 2, 3, 4, 5, 6].map((n) => ({
       ...USDA_SR_LEGACY,
       fdcId: n,
       description: `Food ${n}`,
     }));
-    stubServices({ [USDA]: [json(200, { foods: five })], [OFF_SEARCH]: [offHits()] });
+    stubServices({ [USDA]: [json(200, { foods: six })], [OFF_SEARCH]: [offHits()] });
     const result = await call('search_foods', { query: 'food' });
     expect(result.structuredContent?.results.map((food) => food.name)).toEqual([
       'Food 1',
       'Food 2',
       'Food 3',
+      'Food 4',
+      'Food 5',
     ]);
   });
 

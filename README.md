@@ -67,7 +67,7 @@ Ask Claude: "Is the nutrition server running?" It answers with the server's name
 
 ## Food lookup
 
-Ask Claude about a food by name ("How many calories are in an Oreo?") or by barcode. Each answer gives calories, protein, carbs, fat, fiber, sugar and sodium per 100 g (per 100 ml for a drink), with n/a where the record has none, plus per serving when the label gives the serving in that unit. A name search asks USDA and Open Food Facts together: up to three USDA foods first, then up to three of the packaged products people scan most on Open Food Facts, each scanned at least 5 times. If one service is down, the other's results still come back. A barcode tries USDA, then Open Food Facts. What each lookup sends: `REPO-RULES.md`, Private data.
+Ask Claude about a food by name ("How many calories are in an Oreo?") or by barcode. Each answer gives calories, protein, carbs, fat, fiber, sugar and sodium per 100 g (per 100 ml for a drink), with n/a where the record has none, plus per serving when the label gives the serving in that unit. A name search asks USDA and Open Food Facts together: up to five USDA foods and up to five of the packaged products people scan most on Open Food Facts, each scanned at least 5 times, in turn with USDA first. When both have the same food, Claude uses USDA's numbers. If one service is down, the other's results still come back. A barcode tries USDA, then Open Food Facts. What each lookup sends: `REPO-RULES.md`, Private data.
 
 ## Access
 
