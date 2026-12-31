@@ -133,9 +133,8 @@ function downNotice(error: FoodServiceUnavailable): string {
 
 /**
  * The name search's answer: USDA's top 5 and Open Food Facts' 5 most-scanned, asked together and
- * taken in turn, USDA first. A
- * service that is down leaves out its results with a notice; no results and a service down give the
- * unavailable reply, as the barcode tool does.
+ * taken in turn, USDA first. A service that is down leaves out its results with a notice; no results
+ * and a service down give the unavailable reply, as the barcode tool does.
  */
 export async function searchFoods(
   query: string,
@@ -158,7 +157,7 @@ export async function searchFoods(
     else throw outcome.reason;
   }
   down.forEach(logDown);
-  // Turn about, so a brand's own package is not pushed below five USDA foods made with it.
+  // Rows alternate, so a brand's package is not pushed below five USDA foods made with the brand.
   const results = alternate(lists[0] ?? [], lists[1] ?? []);
   const keyRefused = down.some((error) => error.keyRefused);
   if (results.length === 0) {
@@ -177,7 +176,7 @@ export function registerFoodTools(server: McpServer, { usdaKey }: { usdaKey: str
     'search_foods',
     {
       title: 'Search foods',
-      description: `Nutrition facts for up to ten foods matching a name. Up to five come from USDA FoodData Central and up to five packaged products from Open Food Facts, from any country, the most-scanned first. The rows alternate, USDA first, and each names its service. Each gives ${FACTS}. When both services have the same food, use USDA's numbers. Search a brand by its name alone first: "oreo", not "oreo cookies"; extra words can push the product itself out of the results. Some results are desserts or other foods made with it; skip those for the product itself. An Open Food Facts package from another country is fine to use; say which country it is from. For a plain food, name its form: "raw banana", not "banana". If no result is the food itself (the cookie, not a cereal or ice cream made with it), search again with more words before answering.`,
+      description: `Nutrition facts for up to ten foods matching a name. Up to five come from USDA FoodData Central and up to five packaged products from Open Food Facts, from any country, ordered by how many people scanned them. The rows alternate, USDA first, and each names its service. Each gives ${FACTS}. When both services have the same food, use USDA's numbers, or Open Food Facts' where USDA's are n/a. Search a brand by its name alone first: "oreo", not "oreo cookies"; extra words can push the product itself out of the results. An Open Food Facts package from another country is fine to use. For a plain food, name its form: "raw banana", not "banana". Skip foods made with the searched food (an ice cream made with the cookie). If no result is the food itself, search again with more words before answering.`,
       inputSchema: z.object({
         query: z
           .string()
