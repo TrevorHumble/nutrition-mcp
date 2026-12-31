@@ -5,10 +5,12 @@ import { fakeFetch, USDA_BRANDED, USDA_FOUNDATION, USDA_SR_LEGACY } from './food
 
 const KEY = 'k-123';
 
-function expectOnlySearchParams(url: URL, fixed: Record<string, string>, free: string[]): void {
-  expect(url.origin + url.pathname).toBe('https://api.nal.usda.gov/fdc/v1/foods/search');
-  expect([...url.searchParams.keys()].sort()).toEqual([...Object.keys(fixed), ...free].sort());
-  for (const [name, value] of Object.entries(fixed)) expect(url.searchParams.get(name)).toBe(value);
+const ALL_TYPES = ['Foundation', 'SR Legacy', 'Survey (FNDDS)', 'Branded'];
+
+/** The search body as sent; the URL must be the bare search address, with nothing in its query. */
+function searchBody(request: { url: URL; body: unknown } | undefined): unknown {
+  expect(request!.url.href).toBe('https://api.nal.usda.gov/fdc/v1/foods/search');
+  return JSON.parse(String(request!.body));
 }
 
 describe('searchUsda', () => {
@@ -21,7 +23,8 @@ describe('searchUsda', () => {
       source: 'USDA FoodData Central',
       sourceId: '2511625',
       sourceUrl: 'https://fdc.nal.usda.gov/food-details/2511625/nutrients',
-      per100g: {
+      per100Unit: 'g',
+      per100: {
         calories: 400,
         protein_g: 3.33,
         carbs_g: 83.3,
@@ -46,7 +49,7 @@ describe('searchUsda', () => {
   it('keeps a missing nutrient missing, never 0 (SR Legacy banana has no fiber, sugar or sodium here)', async () => {
     const { fetchFn } = fakeFetch({ status: 200, json: { foods: [USDA_SR_LEGACY] } });
     const [food] = await searchUsda('raw banana', KEY, fetchFn);
-    expect(food?.per100g).toEqual({
+    expect(food?.per100).toEqual({
       calories: 89,
       protein_g: 1.09,
       carbs_g: 22.8,
@@ -61,11 +64,11 @@ describe('searchUsda', () => {
   it('reads Foundation energy from 958 and sugar from 269.3', async () => {
     const { fetchFn } = fakeFetch({ status: 200, json: { foods: [USDA_FOUNDATION] } });
     const [food] = await searchUsda('banana', KEY, fetchFn);
-    expect(food?.per100g.calories).toBe(98);
-    expect(food?.per100g.sugar_g).toBe(15.8);
+    expect(food?.per100.calories).toBe(98);
+    expect(food?.per100.sugar_g).toBe(15.8);
   });
 
-  it('gives no per-serving numbers for a serving in mg or ml, but keeps the serving text', async () => {
+  it('drops a serving weight typed as mg, and gives a drink per 100 ml with its serving', async () => {
     const wrongUnit = { ...USDA_BRANDED, servingSizeUnit: 'MG' };
     const drink = {
       ...USDA_BRANDED,
@@ -76,8 +79,32 @@ describe('searchUsda', () => {
     const { fetchFn } = fakeFetch({ status: 200, json: { foods: [wrongUnit, drink] } });
     const [a, b] = await searchUsda('oreo', KEY, fetchFn);
     expect(a?.perServing).toBeUndefined();
-    expect(b?.perServing).toBeUndefined();
+    expect(a?.servingText).toBe('1 cup');
+    expect(a?.per100Unit).toBe('g');
+    expect(b?.per100Unit).toBe('ml');
+    expect(b?.perServing?.calories).toBe(960);
     expect(b?.servingText).toBe('1 cup (240 ml)');
+  });
+
+  it('does not repeat a weight the household text already names', async () => {
+    const cake = { ...USDA_BRANDED, servingSize: 136, householdServingFullText: '1/5 Cake (136g)' };
+    const { fetchFn } = fakeFetch({ status: 200, json: { foods: [cake] } });
+    const [food] = await searchUsda('oreo cheesecake', KEY, fetchFn);
+    expect(food?.servingText).toBe('1/5 Cake (136g)');
+    expect(food?.perServing?.calories).toBe(544);
+  });
+
+  it('adds the weight when the household text names a different one, and reads kJ when kcal is missing', async () => {
+    const cup = { ...USDA_BRANDED, servingSize: 228, householdServingFullText: '1 cup (240 ml)' };
+    const kjOnly = {
+      ...USDA_BRANDED,
+      fdcId: 3,
+      foodNutrients: [{ nutrientNumber: '268', value: 2092 }],
+    };
+    const { fetchFn } = fakeFetch({ status: 200, json: { foods: [cup, kjOnly] } });
+    const [a, b] = await searchUsda('oreo', KEY, fetchFn);
+    expect(a?.servingText).toBe('1 cup (240 ml) (228 g)');
+    expect(b?.per100.calories).toBe(500);
   });
 
   it('returns an empty list when nothing matches', async () => {
@@ -85,21 +112,19 @@ describe('searchUsda', () => {
     expect(await searchUsda('zzzz', KEY, fetchFn)).toEqual([]);
   });
 
-  it('sends only the words and the fixed search settings, the key as a header, no body, no redirects', async () => {
+  it('sends only the words and the fixed search settings as JSON, the key as a header, no redirects', async () => {
     const { fetchFn, sent } = fakeFetch({ status: 200, json: { foods: [] } });
     await searchUsda('ünïcode oreo & milk', KEY, fetchFn);
     expect(sent).toHaveLength(1);
     const [request] = sent;
-    expect(request?.method).toBe('GET');
-    expect(request?.headers).toEqual({ 'x-api-key': KEY });
+    expect(request?.method).toBe('POST');
+    expect(request?.headers).toEqual({ 'x-api-key': KEY, 'content-type': 'application/json' });
     expect(request?.redirect).toBe('manual');
-    expect(request?.body).toBeUndefined();
-    expectOnlySearchParams(
-      request!.url,
-      { dataType: 'Foundation,SR Legacy,Survey (FNDDS),Branded', pageSize: '5' },
-      ['query']
-    );
-    expect(request?.url.searchParams.get('query')).toBe('ünïcode oreo & milk');
+    expect(searchBody(request)).toEqual({
+      query: 'ünïcode oreo & milk',
+      dataType: ALL_TYPES,
+      pageSize: 5,
+    });
   });
 
   it.each([429, 500, 503])('throws FoodServiceUnavailable on HTTP %i', async (status) => {
@@ -151,7 +176,7 @@ describe('searchUsda', () => {
     const { fetchFn } = fakeFetch({ status: 200, json: { foods: junk } });
     const foods = await searchUsda('oreo', KEY, fetchFn);
     expect(foods).toHaveLength(1);
-    expect(foods[0]?.per100g.calories).toBeNull();
+    expect(foods[0]?.per100.calories).toBeNull();
     const junkBarcode = fakeFetch({
       status: 200,
       json: { foods: [{ gtinUpc: 884912268396 }, null] },
@@ -167,11 +192,11 @@ describe('findUsdaByBarcode', () => {
     const food = await findUsdaByBarcode('00884912268396', KEY, fetchFn);
     expect(food?.name).toBe('OREO CEREAL, OREO');
     expect(sent).toHaveLength(1);
-    expectOnlySearchParams(
-      sent[0]!.url,
-      { dataType: 'Branded', pageSize: '5', query: '884912268396' },
-      []
-    );
+    expect(searchBody(sent[0])).toEqual({
+      query: '884912268396',
+      dataType: ['Branded'],
+      pageSize: 5,
+    });
   });
 
   it('tries the code as given when the 12-digit form finds nothing', async () => {
@@ -182,7 +207,7 @@ describe('findUsdaByBarcode', () => {
     );
     const food = await findUsdaByBarcode('0044000032029', KEY, fetchFn);
     expect(food).not.toBeNull();
-    expect(sent.map((s) => s.url.searchParams.get('query'))).toEqual([
+    expect(sent.map((s) => (searchBody(s) as { query: string }).query)).toEqual([
       '044000032029',
       '0044000032029',
     ]);

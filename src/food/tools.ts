@@ -39,7 +39,7 @@ export function formatResult(food: FoodResult, index: number): string {
   const brand = food.brand ? ` (${food.brand})` : '';
   const lines = [
     `${index + 1}. ${food.name}${brand}, ${food.source}`,
-    `   Per 100 g: ${nutrientLine(food.per100g)}`,
+    `   Per 100 ${food.per100Unit}: ${nutrientLine(food.per100)}`,
   ];
   if (food.perServing) {
     lines.push(`   Per serving (${food.servingText}): ${nutrientLine(food.perServing)}`);
@@ -116,21 +116,21 @@ export async function searchFoods(
 }
 
 const FACTS =
-  'calories, protein, carbs, fat, fiber, sugar and sodium per 100 g, and per serving when the label gives the serving in grams';
+  'calories, protein, carbs, fat, fiber, sugar and sodium per 100 g (per 100 ml for a drink), and per serving when the label gives the serving in that unit';
 
 export function registerFoodTools(server: McpServer, { usdaKey }: { usdaKey: string }): void {
   server.registerTool(
     'search_foods',
     {
       title: 'Search foods',
-      description: `Nutrition facts for up to five foods matching a name, from USDA FoodData Central: ${FACTS}.`,
+      description: `Nutrition facts for up to five foods matching a name, from USDA FoodData Central: ${FACTS}. USDA matches words, not meaning, so name the kind of food: "oreo cookies", not "oreo"; "raw banana", not "banana". If no result is the food itself (the cookie, not a cereal or ice cream made with it), search again with more words before answering.`,
       inputSchema: z.object({
         query: z
           .string()
           .trim()
           .min(1)
           .max(100)
-          .describe('Food name, such as "oreo" or "raw banana"'),
+          .describe('Food name with its kind, such as "oreo cookies" or "raw banana"'),
       }),
       outputSchema: ResultsSchema,
     },

@@ -36,8 +36,10 @@ export const FoodResultSchema = z.object({
   /** The USDA fdcId or the Open Food Facts barcode, for the food log to point back to. */
   sourceId: z.string(),
   sourceUrl: z.string().optional(),
-  per100g: NutrientsSchema,
-  /** Present only when the serving is given in grams, so scaling from 100 g is exact; servingText is then always set. */
+  /** Whether per100 is per 100 g or, for a drink, per 100 ml. */
+  per100Unit: z.enum(['g', 'ml']),
+  per100: NutrientsSchema,
+  /** Present only when the serving is given in per100Unit, so scaling is exact; servingText is then always set. */
   perServing: NutrientsSchema.optional(),
   servingText: z.string().optional(),
 });
@@ -83,12 +85,12 @@ export function round(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-/** Nutrients for `grams` of a food, from its per-100 g values. A missing value stays missing. */
-export function scale(per100g: Nutrients, grams: number): Nutrients {
-  const factor = grams / 100;
+/** Nutrients for `amount` g or ml of a food, from its per-100 values. A missing value stays missing. */
+export function scale(per100: Nutrients, amount: number): Nutrients {
+  const factor = amount / 100;
   const out = {} as Nutrients;
-  for (const key of Object.keys(per100g) as (keyof Nutrients)[]) {
-    const value = per100g[key];
+  for (const key of Object.keys(per100) as (keyof Nutrients)[]) {
+    const value = per100[key];
     out[key] = value === null ? null : round(value * factor);
   }
   return out;
@@ -99,22 +101,25 @@ export function hasAnyNutrient(n: Nutrients): boolean {
 }
 
 /**
- * GET a JSON resource, without following redirects, so headers such as a key never reach another
- * host. A rejected fetch, a timeout, or a 2xx reply that is not JSON throws FoodServiceUnavailable.
+ * GET a JSON resource, or POST `jsonBody` as JSON, without following redirects, so headers such as a
+ * key never reach another host. A rejected fetch, a timeout, or a 2xx reply that is not JSON throws FoodServiceUnavailable.
  * A non-2xx reply comes back with its status, and body null when the body is not JSON, so each
  * client decides what that status means.
  */
-export async function getJson(
+export async function requestJson(
   service: FoodSource,
   url: string,
   headers: Record<string, string>,
-  fetchFn: FetchFn
+  fetchFn: FetchFn,
+  jsonBody?: unknown
 ): Promise<{ status: number; body: unknown }> {
   let response: Response;
+  const post = jsonBody !== undefined;
   try {
     response = await fetchFn(url, {
-      method: 'GET',
-      headers,
+      method: post ? 'POST' : 'GET',
+      headers: post ? { ...headers, 'Content-Type': 'application/json' } : headers,
+      ...(post ? { body: JSON.stringify(jsonBody) } : {}),
       redirect: 'manual',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });

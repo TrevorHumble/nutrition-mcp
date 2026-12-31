@@ -4,7 +4,7 @@ import { createMcpHandler } from 'agents/mcp/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { KEY_REFUSED_TEXT, UNAVAILABLE_TEXT } from '../src/food/tools';
 import { createServer } from '../src/server';
-import { OFF_NOT_FOUND, OFF_OREO, USDA_BRANDED, USDA_SR_LEGACY } from './food-fakes';
+import { OFF_NOT_FOUND, OFF_COKE, OFF_OREO, USDA_BRANDED, USDA_SR_LEGACY } from './food-fakes';
 
 const handler = createMcpHandler(createServer);
 
@@ -135,6 +135,14 @@ describe('lookup_barcode', () => {
     expect(result.structuredContent?.results[0]?.source).toBe('Open Food Facts');
     expect(text).toContain('Data from Open Food Facts (ODbL)');
     expect(text).toContain('https://world.openfoodfacts.org/product/0044000032029');
+  });
+
+  it('labels a drink per 100 ml', async () => {
+    stubServices({ [USDA]: [json(200, { foods: [] })], [OFF]: [json(200, OFF_COKE)] });
+    const result = await call('lookup_barcode', { barcode: '5449000000996' });
+    const text = result.content[0]!.text;
+    expect(text).toContain('Per 100 ml: 43.02 kcal');
+    expect(text).toContain('Per serving (330 ml): 141.97 kcal');
   });
 
   it('falls back to Open Food Facts when USDA is down', async () => {

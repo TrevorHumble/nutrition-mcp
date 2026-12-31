@@ -13,7 +13,8 @@ describe('findOffByBarcode', () => {
       source: 'Open Food Facts',
       sourceId: '0044000032029',
       sourceUrl: 'https://world.openfoodfacts.org/product/0044000032029',
-      per100g: {
+      per100Unit: 'g',
+      per100: {
         calories: 471,
         protein_g: 2.94,
         carbs_g: 73.53,
@@ -35,13 +36,43 @@ describe('findOffByBarcode', () => {
     });
   });
 
-  it('gives no per-serving numbers for a serving in ml, converts kJ to kcal, and keeps the serving text', async () => {
+  it('gives a drink per 100 ml and per ml serving, and converts kJ to kcal', async () => {
     const { fetchFn } = fakeFetch({ status: 200, json: OFF_COKE });
     const food = await findOffByBarcode('5449000000996', fetchFn);
-    expect(food?.perServing).toBeUndefined();
+    expect(food?.per100Unit).toBe('ml');
+    expect(food?.perServing?.calories).toBe(141.97);
+    expect(food?.perServing?.sugar_g).toBe(34.98);
     expect(food?.servingText).toBe('330 ml');
-    expect(food?.per100g.calories).toBe(43.02);
-    expect(food?.per100g.protein_g).toBeNull();
+    expect(food?.per100.calories).toBe(43.02);
+    expect(food?.per100.protein_g).toBeNull();
+  });
+
+  it('reads a drink from the product unit when the serving has no unit, and skips a gram serving', async () => {
+    const can = {
+      ...OFF_COKE,
+      product: {
+        ...OFF_COKE.product,
+        product_quantity_unit: 'ml',
+        serving_quantity_unit: undefined,
+      },
+    };
+    const odd = {
+      ...OFF_COKE,
+      product: { ...OFF_COKE.product, product_quantity_unit: 'ml', serving_quantity_unit: 'g' },
+    };
+    const a = await findOffByBarcode(
+      '5449000000996',
+      fakeFetch({ status: 200, json: can }).fetchFn
+    );
+    const b = await findOffByBarcode(
+      '5449000000996',
+      fakeFetch({ status: 200, json: odd }).fetchFn
+    );
+    expect(a?.per100Unit).toBe('ml');
+    expect(a?.perServing).toBeUndefined();
+    expect(b?.per100Unit).toBe('ml');
+    expect(b?.perServing).toBeUndefined();
+    expect(b?.servingText).toBe('330 ml');
   });
 
   it('treats a 404, with a JSON body or not, as no match', async () => {
