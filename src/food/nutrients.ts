@@ -1,5 +1,5 @@
-// What both outside services share: the food result and its schema, the reply rounding, the
-// search-word rule and the fetch helper.
+// What both outside services and the food log share: the food result and its schema, the nutrient
+// reply line, the reply rounding and scaling, the search-word rule and the fetch helper.
 import { z } from 'zod';
 
 const amount = z.number().nullable();
@@ -27,6 +27,19 @@ export const NUTRIENT_LABELS: Record<keyof Nutrients, { label: string; unit: str
   sodium_mg: { label: 'sodium', unit: 'mg' },
 };
 
+export const NUTRIENT_KEYS = Object.keys(NUTRIENT_LABELS) as (keyof Nutrients)[];
+
+/** The nutrients as one reply line, in reply order, with n/a for a missing value. */
+export function nutrientLine(n: Nutrients): string {
+  return NUTRIENT_KEYS.map((key) => {
+    const { label, unit } = NUTRIENT_LABELS[key];
+    const value = n[key] === null ? 'n/a' : `${n[key]} ${unit}`;
+    return label ? `${label} ${value}` : value;
+  }).join(', ');
+}
+
+// Stored as each food log line's source: never rename a source, or the log's older lines name a
+// source that no longer exists.
 export const FoodSourceSchema = z.enum(['USDA FoodData Central', 'Open Food Facts']);
 export type FoodSource = z.infer<typeof FoodSourceSchema>;
 
