@@ -7,6 +7,7 @@
   "criticalDependencies": [],
   "criticalPaths": [
     "the sign-in checks in src/github-handler.ts and src/registration.ts, which decide who can use the server and, once the food log exists, who can read it",
+    "the line in src/server.ts that names the food log by the signed-in GitHub id, which decides whose log a chat reads and changes",
     "code that sends a food lookup to an outside service (src/food/usda.ts, src/food/open-food-facts.ts, src/food/nutrients.ts), which must carry only the words or barcode, the USDA key and the generic app name, never the owner's log or goals"
   ],
   "acknowledgedDivergentPaths": [],

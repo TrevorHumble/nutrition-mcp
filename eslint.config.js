@@ -59,5 +59,65 @@ module.exports = [
       ],
     },
   },
+  {
+    // The food log is the owner's health data and never reaches an outside service (REPO-RULES.md,
+    // Private data), so the log code cannot fetch, open a socket, import dynamically or import the lookup clients.
+    files: ['src/log/**/*.ts'],
+    rules: {
+      'no-restricted-globals': [
+        'error',
+        { name: 'fetch', message: 'The food log never calls out.' },
+        { name: 'WebSocket', message: 'The food log never calls out.' },
+        { name: 'EventSource', message: 'The food log never calls out.' },
+        // Bars globalThis.WebSocket, self.fetch, Reflect.get(globalThis, ...) and the like at once.
+        {
+          name: 'globalThis',
+          message: 'The food log never reaches for globals lint cannot check.',
+        },
+        { name: 'self', message: 'The food log never reaches for globals lint cannot check.' },
+      ],
+      'no-restricted-properties': [
+        'error',
+        { property: 'fetch', message: 'The food log never calls out.' },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        { selector: 'ImportExpression', message: 'The food log imports only what lint can check.' },
+      ],
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                '**/food/usda*',
+                '**/food/open-food-facts*',
+                '**/food/tools*',
+                'cloudflare:sockets',
+                'node:net',
+                'node:tls',
+                'node:http',
+                'node:https',
+                'node:http2',
+                'node:dgram',
+                'net',
+                'tls',
+                'http',
+                'https',
+                'http2',
+                'dgram',
+              ],
+              message: 'The food log never calls out or uses a lookup client.',
+            },
+            {
+              group: ['**/food/nutrients*'],
+              importNames: ['requestJson'],
+              message: 'The food log never calls out.',
+            },
+          ],
+        },
+      ],
+    },
+  },
   prettier,
 ];

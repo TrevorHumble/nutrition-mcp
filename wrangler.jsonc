@@ -9,12 +9,24 @@
   "preview_urls": false,
   "observability": { "enabled": true },
   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "fa917b4871504fa4a73bcb90197554ff" }],
-  // The daily cap on sign-in attempts (src/sign-in-budget.ts). SQLite storage is on the free plan.
-  "durable_objects": { "bindings": [{ "name": "SIGN_IN_BUDGET", "class_name": "SignInBudget" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SignInBudget"] }],
+  // The daily cap on sign-in attempts (src/sign-in-budget.ts), and the owner's food log (src/log/food-log.ts).
+  // SQLite storage is on the free plan.
+  "durable_objects": {
+    "bindings": [
+      { "name": "SIGN_IN_BUDGET", "class_name": "SignInBudget" },
+      { "name": "FOOD_LOG", "class_name": "FoodLog" },
+    ],
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["SignInBudget"] },
+    { "tag": "v2", "new_sqlite_classes": ["FoodLog"] },
+  ],
   "vars": {
     // The one GitHub account let in, by numeric id (design/9-remote-server-on-workers.md).
     "ALLOWED_GITHUB_ID": "49409450",
+    // The owner's clock, and the hour a log day starts: a 1 am snack counts toward the day before.
+    "OWNER_TIME_ZONE": "America/Los_Angeles",
+    "DAY_STARTS_AT_HOUR": "4",
   },
   // Set with `npx wrangler secret put <NAME>`. Never written in this file.
   // MCP_RESOURCE is the server's /mcp address, kept out of this public repo so strangers cannot find the server.

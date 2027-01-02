@@ -7,9 +7,8 @@ import {
   type FoodResult,
   FoodResultSchema,
   FoodServiceUnavailable,
-  NUTRIENT_LABELS,
   FoodSourceSchema,
-  type Nutrients,
+  nutrientLine,
   roundFood,
   searchWords,
 } from './nutrients';
@@ -47,16 +46,6 @@ type ToolReply = {
   structuredContent?: z.infer<typeof ResultsSchema>;
   isError?: boolean;
 };
-
-function nutrientLine(n: Nutrients): string {
-  return (Object.keys(NUTRIENT_LABELS) as (keyof Nutrients)[])
-    .map((key) => {
-      const { label, unit } = NUTRIENT_LABELS[key];
-      const value = n[key] === null ? 'n/a' : `${n[key]} ${unit}`;
-      return label ? `${label} ${value}` : value;
-    })
-    .join(', ');
-}
 
 export function formatResult(food: FoodResult, index: number): string {
   const brand = food.brand ? ` (${food.brand})` : '';

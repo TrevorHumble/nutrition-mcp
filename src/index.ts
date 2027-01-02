@@ -7,6 +7,7 @@ import { OAuthProvider } from '@cloudflare/workers-oauth-provider';
 import { PROVIDER_OPTIONS } from './provider-options';
 import { isSignInAttempt, takeSignInAttempt, tooManyAttempts } from './sign-in-budget';
 
+export { FoodLog } from './log/food-log';
 export { SignInBudget } from './sign-in-budget';
 
 const provider = new OAuthProvider(PROVIDER_OPTIONS);

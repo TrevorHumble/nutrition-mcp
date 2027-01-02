@@ -2,7 +2,7 @@
 
 A private MCP server that Claude can use from every chat: Claude on the web and phone, Claude Code, and Claude Code cloud sessions. It runs on Cloudflare's free plan, so it answers when your computer is off. Only your GitHub account can sign in.
 
-It looks up a food's nutrition by name or barcode, from USDA FoodData Central and Open Food Facts. The food log and the daily grade come next.
+It looks up a food's nutrition by name or barcode, from USDA FoodData Central and Open Food Facts, and saves a food log you can read from any chat. The daily grade comes next.
 
 ## Setup
 
@@ -68,6 +68,12 @@ Ask Claude: "Is the nutrition server running?" It answers with the server's name
 ## Food lookup
 
 Ask Claude about a food by name ("How many calories are in an Oreo?") or by barcode. Each answer gives calories, protein, carbs, fat, fiber, sugar and sodium per 100 g (per 100 ml for a drink), with n/a where the record has none, plus per serving when the label gives the serving in that unit. A name search asks USDA and Open Food Facts together: up to five USDA foods and up to five of the packaged products people scan most on Open Food Facts, each scanned at least 5 times, in turn with USDA first. The tool tells Claude to use USDA's numbers when both have the same food. If one service is down, the other's results still come back. A barcode tries USDA, then Open Food Facts. What each lookup sends: `REPO-RULES.md`, Private data.
+
+## Food log
+
+Tell Claude what you ate ("I had two Oreos") and it saves a line to your log, with the numbers worked out from the food's lookup. A food neither service has, such as a homemade burrito, is saved with the numbers you give. Ask "what did I eat today?" for the day's lines and totals, from any chat. A day runs from 4 am to 4 am Pacific time, so a 1 am snack counts toward the day before (`OWNER_TIME_ZONE` and `DAY_STARTS_AT_HOUR` in `wrangler.jsonc`).
+
+To fix a line, say so: "that was one Oreo, not two", "that burrito was yesterday" or "remove the Oreos". To undo more, ask Claude to put the log back the way it was at a time in the last 30 days; the reply gives a code that reverses the undo. The log lives in a Durable Object in your Cloudflare account, named by your GitHub id. Why: `design/15-food-log.md`.
 
 ## Access
 
